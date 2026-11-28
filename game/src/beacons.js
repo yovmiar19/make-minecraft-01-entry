@@ -39,11 +39,27 @@ export class BeaconSystem {
 
   createSocket(index) {
     const rng = mulberry32(this.seed + index * 7919 + 13);
-    const radius = BEACON.firstRadius + index * BEACON.radiusStep;
+    // Each socket sits a step further out than the last, so scoring grows with distance. The
+    // radius is capped at the coastline because endless runs keep asking for sockets forever.
+    const radius = Math.min(BEACON.maxRadius, BEACON.firstRadius + index * BEACON.radiusStep);
     const targetAngle = index * GOLDEN * 2.1 + rng() * 0.9;
-    const spot = this.world.findBeaconSpot(radius, targetAngle, rng);
-    const fallback = { x: Math.round(Math.cos(targetAngle) * radius), z: Math.round(Math.sin(targetAngle) * radius), y: 0 };
-    const use = spot ?? fallback;
+    const previous = this.sockets[index - 1] ?? null;
+    const floor = previous ? previous.distance + 0.12 : 0;
+    let use = null;
+    for (let attempt = 0; attempt < 5 && !use; attempt++) {
+      const target = Math.max(BEACON.firstRadius, radius - attempt * 1.4);
+      use = this.world.findBeaconSpot(target, targetAngle + attempt * 0.55, rng, floor);
+    }
+    // In an endless run the rim runs out of room for a strictly further socket: take any flat
+    // shelf rather than dropping a socket into thin air.
+    for (let attempt = 0; attempt < 5 && !use; attempt++) {
+      const target = Math.max(BEACON.firstRadius, radius - attempt * 1.4);
+      use = this.world.findBeaconSpot(target, targetAngle + attempt * 0.55, rng, 0);
+    }
+    if (!use) {
+      const spawn = this.world.findSpawnSpot();
+      use = { x: spawn.x, z: spawn.z, y: spawn.y - 1 };
+    }
     const distance = Math.hypot(use.x + 0.5, use.z + 0.5);
     const socket = {
       index,
@@ -141,7 +157,10 @@ export class BeaconSystem {
   // The socket's own torque: it grows as the tower grows, so progress is the danger.
   applyPull(dt, socket) {
     const height = socket.towerHeight;
-    const magnitude = BALANCE.socketPullBase + height * BALANCE.socketPullPerBlock;
+    const magnitude =
+      BALANCE.socketPullBase +
+      height * BALANCE.socketPullPerBlock +
+      height * height * BALANCE.socketPullPerBlockSquared;
     const cx = Math.cos(socket.angle);
     const cz = Math.sin(socket.angle);
     let x = cx * magnitude;

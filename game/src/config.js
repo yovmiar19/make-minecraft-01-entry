@@ -18,16 +18,19 @@ export const TILT = {
   stiffness: 520,       // torque that produces a 45 degree lean
   bands: { slide: 15, skid: 15, hardSlide: 25, capsize: 35 },
   maxAngle: 74,         // beyond this the run is already over
-  spring: 5.4,          // how fast the island settles toward its target lean
-  damping: 3.1,         // rocking damping
+  spring: 13,           // how fast the island settles toward its target lean (a block lands, it leans)
+  damping: 6.4,         // rocking damping, tuned just short of critical so the isle still rocks
   wobble: 0.55,         // idle breathing wobble, degrees
   pivotY: -1.6,         // the island rotates about this height, not its very bottom
 };
 
 export const BALANCE = {
-  // A beacon socket pulls the island toward itself as the tower rises: the designed hazard.
+  // A beacon socket pulls the island toward itself as the tower rises: the designed hazard. The
+  // pull grows with the square of the tower height, because a tall stack is a lever as well as a
+  // weight, so early towers only brush the first band while late ones can turn the isle over.
   socketPullBase: 40,
-  socketPullPerBlock: 14,
+  socketPullPerBlock: 1,
+  socketPullPerBlockSquared: 3.8,
   playerWeight: 6,        // walking to the rim alone is worth a couple of degrees
   slideInterval: 0.5,      // seconds between loose-block slides above 15 degrees
   slideChance: 0.55,
@@ -55,8 +58,9 @@ export const BEACON = {
   heightStep: 1.5,
   firstRadius: 4.6,
   radiusStep: 1.6,
+  maxRadius: 16.8,       // the coastline is ~17 blocks out; endless sockets walk the outer ring
   beamHeight: 64,
-  calmAngle: 10,           // seconds under this tilt count toward the calm bonus
+  calmAngle: 10,           // degrees of tilt under which time counts toward the calm bonus
   calmRate: 4,             // score per calm second
   calmCap: 220,
   windFromBeacon: 3,       // 1-based beacon index where gusts start

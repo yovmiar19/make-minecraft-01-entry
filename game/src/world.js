@@ -237,12 +237,13 @@ export class IslandWorld {
 
   // Finds a flat patch roughly at a given distance from the pivot, scanning outward from a target
   // bearing so the sockets march around the island instead of stacking up in one place.
-  findBeaconSpot(targetRadius, targetAngle, random) {
+  findBeaconSpot(targetRadius, targetAngle, random, minRadius = 0) {
     let best = null;
     let bestScore = -Infinity;
     for (let attempt = 0; attempt < 220; attempt++) {
       const angle = targetAngle + (random() - 0.5) * 1.5 + (attempt / 220) * Math.PI * 2;
       const radius = targetRadius + (random() - 0.5) * 3.2;
+      if (radius < minRadius) continue;
       const x = Math.round(Math.cos(angle) * radius);
       const z = Math.round(Math.sin(angle) * radius);
       const height = this.isFlatArea(x, z, 1);

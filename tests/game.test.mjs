@@ -101,6 +101,71 @@ test('stacking the tower on the socket lights the beacon and starts the next one
   assert.notEqual(beacons.current, socket);
 });
 
+test('a beacon scores its height times its distance, plus the calm bonus', () => {
+  const world = new IslandWorld(SEED);
+  const balance = new Balance(world);
+  const beacons = new BeaconSystem(world, balance, SEED);
+  const socket = beacons.current;
+  const distance = Math.hypot(socket.x + 0.5, socket.z + 0.5);
+  let info = null;
+  beacons.onLit = (lit) => { info = lit; };
+  for (let i = 1; i <= socket.targetHeight; i++) {
+    world.set(socket.x, socket.y + i, socket.z, BLOCK.PUFFSTONE);
+  }
+  beacons.update(1 / 60);
+
+  assert.ok(info, 'the beacon should light');
+  assert.equal(info.base, Math.round(socket.targetHeight * distance * 10), 'the tower height times its distance from the pivot');
+  assert.equal(info.gained, info.base + info.calmBonus);
+  assert.equal(beacons.score, info.gained);
+});
+
+test('after eight beacons the run stays open in endless mode', () => {
+  const world = new IslandWorld(SEED);
+  const balance = new Balance(world);
+  const beacons = new BeaconSystem(world, balance, SEED);
+  const seen = [];
+  beacons.onLit = (info) => seen.push(info);
+
+  for (let n = 0; n < 10; n++) {
+    const socket = beacons.current;
+    for (let i = 1; i <= socket.targetHeight; i++) {
+      world.set(socket.x, socket.y + i, socket.z, BLOCK.PUFFSTONE);
+    }
+    for (let f = 0; f < 30 && !socket.lit; f++) beacons.update(1 / 60);
+    assert.equal(socket.lit, true, `beacon ${n + 1} should light`);
+  }
+
+  assert.equal(beacons.litCount, 10);
+  assert.equal(beacons.steadHand, true, 'eight lit beacons earn Steady Hand');
+  assert.equal(seen[7].steady, true, 'the eighth beacon announces it');
+  const next = beacons.current;
+  assert.equal(next.index, 10, 'sockets keep coming');
+  assert.notEqual(world.surfaceTop(next.x, next.z), null, 'endless sockets still stand on the isle');
+  assert.ok(beacons.score > seen[7].score, 'endless beacons keep scoring');
+});
+
+test('loose blocks only slide once the tilt passes fifteen degrees', () => {
+  const world = new IslandWorld(SEED);
+  const balance = new Balance(world);
+  let slides = 0;
+  balance.onSlide = () => { slides += 1; };
+  balance.dirX = 1;
+  balance.dirZ = 0;
+
+  balance.angle = 10;
+  balance.slideTimer = 0;
+  for (let i = 0; i < 200; i++) balance.slideLooseBlocks(0.5);
+  assert.equal(slides, 0, 'below the first band the shelf holds');
+
+  const mass = world.mass;
+  balance.angle = 20;
+  balance.slideTimer = 0;
+  for (let i = 0; i < 200; i++) balance.slideLooseBlocks(0.5);
+  assert.ok(slides > 0, 'past fifteen degrees blocks go over the edge');
+  assert.ok(world.mass < mass, 'a slid block leaves the island');
+});
+
 test('the socket pulls harder as its tower grows', () => {
   const world = new IslandWorld(SEED);
   const balance = new Balance(world);
