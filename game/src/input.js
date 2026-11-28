@@ -1,6 +1,13 @@
-// Keyboard and mouse: WASD and space for the walker, left button mines, right button builds,
-// wheel and 1-6 pick a block, C swaps to the overview camera, R restarts, M mutes. Pointer lock is
-// requested on the first click so mouse look works the way a first-person game expects.
+// Keyboard and mouse. WASD and the arrows walk, space jumps, the left button mines while held and
+// the right builds. The wheel and 1-5 pick a block, C swaps to the overview, R restarts, M mutes.
+// Pointer lock is requested on the first click, the way a first-person game expects.
+
+import { PLAYER } from './config.js';
+
+const MOVE_KEYS = new Set([
+  'w', 'a', 's', 'd', ' ',
+  'arrowup', 'arrowdown', 'arrowleft', 'arrowright',
+]);
 
 export class Input {
   constructor(canvas, handlers = {}) {
@@ -10,30 +17,33 @@ export class Input {
     this.forward = 0;
     this.strafe = 0;
     this.jump = false;
+    this.sprinting = false;
     this.mouseDown = false;
     this.rightDown = false;
     this.locked = false;
     this.enabled = true;
     this.overview = false;
-    this.sensitivity = 0.0026;
+    this.sensitivity = PLAYER.mouseSensitivity;
 
-    this.onKeyDown = this.onKeyDown.bind(this);
-    this.onKeyUp = this.onKeyUp.bind(this);
-    this.onMouseMove = this.onMouseMove.bind(this);
-    this.onMouseDown = this.onMouseDown.bind(this);
-    this.onMouseUp = this.onMouseUp.bind(this);
-    this.onWheel = this.onWheel.bind(this);
-    this.onPointerLockChange = this.onPointerLockChange.bind(this);
-    this.onContextMenu = (event) => event.preventDefault();
+    this.handlersByEvent = {
+      keydown: (event) => this.onKeyDown(event),
+      keyup: (event) => this.onKeyUp(event),
+      mousemove: (event) => this.onMouseMove(event),
+      mousedown: (event) => this.onMouseDown(event),
+      mouseup: (event) => this.onMouseUp(event),
+      wheel: (event) => this.onWheel(event),
+      lock: () => this.onLockChange(),
+      menu: (event) => event.preventDefault(),
+    };
 
-    window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('mousemove', this.onMouseMove);
-    canvas.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
-    canvas.addEventListener('wheel', this.onWheel, { passive: false });
-    canvas.addEventListener('contextmenu', this.onContextMenu);
-    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    window.addEventListener('keydown', this.handlersByEvent.keydown);
+    window.addEventListener('keyup', this.handlersByEvent.keyup);
+    window.addEventListener('mousemove', this.handlersByEvent.mousemove);
+    window.addEventListener('mouseup', this.handlersByEvent.mouseup);
+    canvas.addEventListener('mousedown', this.handlersByEvent.mousedown);
+    canvas.addEventListener('wheel', this.handlersByEvent.wheel, { passive: false });
+    canvas.addEventListener('contextmenu', this.handlersByEvent.menu);
+    document.addEventListener('pointerlockchange', this.handlersByEvent.lock);
   }
 
   setEnabled(enabled) {
@@ -42,22 +52,21 @@ export class Input {
       this.keys.clear();
       this.forward = 0;
       this.strafe = 0;
+      this.jump = false;
       this.mouseDown = false;
       this.rightDown = false;
     }
   }
 
   requestLock() {
-    if (!this.locked && this.canvas.requestPointerLock) {
-      this.canvas.requestPointerLock();
-    }
+    if (!this.locked && this.canvas.requestPointerLock) this.canvas.requestPointerLock();
   }
 
   releaseLock() {
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  onPointerLockChange() {
+  onLockChange() {
     this.locked = document.pointerLockElement === this.canvas;
     if (!this.locked) {
       this.mouseDown = false;
@@ -69,30 +78,29 @@ export class Input {
   onKeyDown(event) {
     if (!this.enabled) return;
     const key = event.key.toLowerCase();
-    if (['w', 'a', 's', 'd', ' ', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
-      event.preventDefault();
-    }
-    if (this.keys.has(key)) {
-      this.refreshAxes();
-      return;
-    }
+    if (MOVE_KEYS.has(key)) event.preventDefault();
+    if (this.keys.has(key)) return;
     this.keys.add(key);
     this.refreshAxes();
 
     if (key === ' ') {
       this.jump = true;
       if (this.handlers.onJump) this.handlers.onJump();
+    } else if (key === 'c') {
+      if (this.handlers.onToggleOverview) this.handlers.onToggleOverview();
+    } else if (key === 'r') {
+      if (this.handlers.onRestart) this.handlers.onRestart();
+    } else if (key === 'm') {
+      if (this.handlers.onMute) this.handlers.onMute();
+    } else if (key === 'p') {
+      if (this.handlers.onScreenshot) this.handlers.onScreenshot();
+    } else if (key >= '1' && key <= '5') {
+      if (this.handlers.onSlot) this.handlers.onSlot(Number(key) - 1);
     }
-    if (key === 'c' && this.handlers.onToggleOverview) this.handlers.onToggleOverview();
-    if (key === 'r' && this.handlers.onRestart) this.handlers.onRestart();
-    if (key === 'm' && this.handlers.onMute) this.handlers.onMute();
-    if (key === 'p' && this.handlers.onScreenshot) this.handlers.onScreenshot();
-    if (key >= '1' && key <= '6' && this.handlers.onSlot) this.handlers.onSlot(Number(key) - 1);
   }
 
   onKeyUp(event) {
-    const key = event.key.toLowerCase();
-    this.keys.delete(key);
+    this.keys.delete(event.key.toLowerCase());
     this.refreshAxes();
   }
 
@@ -117,7 +125,7 @@ export class Input {
       if (this.handlers.onOverviewLook) this.handlers.onOverviewLook(dx, dy);
       return;
     }
-    if (this.handlers.onLook) this.handlers.onLook(dx * this.sensitivity, dy * this.sensitivity);
+    if (this.handlers.onLook) this.handlers.onLook(dx, dy);
   }
 
   onMouseDown(event) {
@@ -130,10 +138,10 @@ export class Input {
       }
       this.requestLock();
       this.mouseDown = true;
-      if (this.handlers.onMine) this.handlers.onMine(true);
+      if (this.handlers.onMine) this.handlers.onMine();
     } else if (event.button === 2) {
       this.rightDown = true;
-      if (this.handlers.onBuild) this.handlers.onBuild(true);
+      if (this.handlers.onBuild) this.handlers.onBuild();
     }
   }
 
@@ -152,3 +160,5 @@ export class Input {
     if (this.handlers.onCycleSlot) this.handlers.onCycleSlot(Math.sign(event.deltaY));
   }
 }
+
+export default Input;

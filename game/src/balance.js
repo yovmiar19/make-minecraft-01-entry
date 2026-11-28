@@ -1,164 +1,157 @@
-// The balance of the isle: center of mass, the tilt it produces, loose blocks sliding off the high
-// side and the capsize check. Torque is summed in weight-blocks from the world's own bookkeeping,
-// plus the beacon's pull, the wind and the player's own weight, then turned into a lean with an
-// arctangent so the island gives way quickly and then stiffens up.
+// Balance: centre of mass in, lean and capsize out.
+// The visible tilt is a damped spring chasing the target angle the total torque asks for, so the
+// island rocks and settles rather than snapping between poses.
 
-import { WORLD, TILT, BALANCE, BEACON } from './config.js';
-import { blockWeight } from './blocks.js';
+import { TILT, SOCKET } from './config.js';
+import { clamp } from './random.js';
 
-const RAD2DEG = 180 / Math.PI;
+const RAD = Math.PI / 180;
 
 export class Balance {
   constructor(world) {
     this.world = world;
-    this.angle = 0;          // smoothed, visible tilt in degrees
-    this.targetAngle = 0;
+    this.tilt = 0;
+    this.targetTilt = 0;
     this.tiltVel = 0;
-    this.dirX = 1;
-    this.dirZ = 0;
-    this.torqueX = 0;
-    this.torqueZ = 0;
-    this.externalX = 0;      // beacon pull, added by the beacon system each frame
-    this.externalZ = 0;
-    this.windX = 0;
-    this.windZ = 0;
-    this.wobbleTime = 0;
+    this.leanAngle = 0;
+    this.worldTorque = { x: 0, z: 0 };
+    this.beaconPull = { x: 0, z: 0 };
+    this.windTorque = { x: 0, z: 0 };
+    this.extraTorque = { x: 0, z: 0 };
+    this.walkerTorque = { x: 0, z: 0 };
+    this.totalTorque = { x: 0, z: 0 };
+    this.wobbleClock = 0;
     this.slideTimer = 0;
     this.capsizeTimer = 0;
+    this.time = 0;
+    this.calmTime = 0;
+    this.slides = 0;
     this.capsized = false;
     this.frozen = false;
     this.forcedAngle = null;
     this.onSlide = null;
-    this.calmTime = 0;
-    this.totalTime = 0;
   }
 
-  reset() {
-    this.angle = 0;
-    this.targetAngle = 0;
+  /** The torque of a weight at a horizontal position, as a pair of components. */
+  static torqueAt(weight, x, z) {
+    return { x: weight * x, z: weight * z };
+  }
+
+  forceTilt(deg, angle = null) {
+    this.forcedAngle = deg;
+    this.tilt = deg;
     this.tiltVel = 0;
-    this.externalX = 0;
-    this.externalZ = 0;
-    this.windX = 0;
-    this.windZ = 0;
-    this.capsizeTimer = 0;
-    this.capsized = false;
-    this.frozen = false;
+    if (angle !== null) this.leanAngle = angle;
+  }
+
+  releaseForce() {
     this.forcedAngle = null;
-    this.calmTime = 0;
-    this.totalTime = 0;
   }
 
-  setExternalTorque(x, z) {
-    this.externalX = x;
-    this.externalZ = z;
-  }
-
-  setWind(x, z) {
-    this.windX = x;
-    this.windZ = z;
-  }
-
-  // The number the HUD, the audio and the screenshots all read.
-  get tilt() {
-    return this.angle;
-  }
-
-  get band() {
-    if (this.angle >= TILT.bands.capsize) return 'capsize';
-    if (this.angle >= TILT.bands.hardSlide) return 'hard';
-    if (this.angle >= TILT.bands.slide) return 'skid';
+  band() {
+    if (this.tilt >= TILT.bandCapsize) return 'capsize';
+    if (this.tilt >= TILT.bandHard) return 'hard';
+    if (this.tilt >= TILT.bandSkid) return 'skid';
     return 'calm';
   }
 
-  get downhill() {
-    return { x: this.dirX, z: this.dirZ };
+  /** The tilt the island actually shows, breathing gently around the spring value. */
+  displayTilt() {
+    if (this.forcedAngle !== null) return this.forcedAngle;
+    return Math.max(0, this.tilt + Math.sin(this.wobbleClock * TILT.wobbleSpeed) * TILT.wobble);
   }
 
-  update(dt, playerPosition) {
+  slideChance() {
+    return TILT.slideChance + (this.tilt - TILT.bandSkid) * TILT.slideChancePerDegree;
+  }
+
+  step(dt) {
     if (this.frozen) return;
+    const step = Math.min(dt, 0.05);
+    this.time += step;
+    this.wobbleClock += step;
+
     if (this.forcedAngle !== null) {
-      const target = this.forcedAngle;
-      this.angle += (target - this.angle) * Math.min(1, dt * 8);
+      this.tilt = this.forcedAngle;
+      this.tiltVel = 0;
+      this.trackCalm(0);
       return;
     }
 
-    const world = this.world;
-    const playerTorqueX = playerPosition ? playerPosition.x * BALANCE.playerWeight : 0;
-    const playerTorqueZ = playerPosition ? playerPosition.z * BALANCE.playerWeight : 0;
+    const w = this.world;
+    this.worldTorque.x = w.torque.x - w.startTorque.x;
+    this.worldTorque.z = w.torque.z - w.startTorque.z;
 
     const tx =
-      world.torqueX - world.baseTorqueX + this.externalX + this.windX + playerTorqueX;
+      this.worldTorque.x +
+      this.beaconPull.x +
+      this.windTorque.x +
+      this.extraTorque.x +
+      this.walkerTorque.x;
     const tz =
-      world.torqueZ - world.baseTorqueZ + this.externalZ + this.windZ + playerTorqueZ;
-
-    this.torqueX = tx;
-    this.torqueZ = tz;
+      this.worldTorque.z +
+      this.beaconPull.z +
+      this.windTorque.z +
+      this.extraTorque.z +
+      this.walkerTorque.z;
+    this.totalTorque.x = tx;
+    this.totalTorque.z = tz;
 
     const magnitude = Math.hypot(tx, tz);
-    if (magnitude > 1e-4) {
-      this.dirX = tx / magnitude;
-      this.dirZ = tz / magnitude;
-    }
+    if (magnitude > 1e-5) this.leanAngle = Math.atan2(tz, tx);
+    this.targetTilt = Math.min(
+      TILT.maxLean,
+      Math.atan2(magnitude, TILT.stiffness) / RAD,
+    );
 
-    const raw = Math.atan(magnitude / TILT.stiffness) * RAD2DEG;
-    this.targetAngle = Math.min(raw, TILT.maxAngle);
+    const acc = (this.targetTilt - this.tilt) * TILT.spring - this.tiltVel * TILT.damping;
+    this.tiltVel += acc * step;
+    this.tilt = clamp(this.tilt + this.tiltVel * step, 0, TILT.maxLean);
 
-    // Spring, so the island rocks into a new lean instead of snapping to it.
-    const springAccel = (this.targetAngle - this.angle) * TILT.spring;
-    this.tiltVel += springAccel * dt;
-    this.tiltVel *= Math.exp(-TILT.damping * dt);
-    this.angle += this.tiltVel * dt;
-
-    // A slow breathing wobble keeps the shelf alive when the player stands still.
-    this.wobbleTime += dt;
-    const wobble = Math.sin(this.wobbleTime * 1.35) * TILT.wobble;
-
-    this.totalTime += dt;
-    if (this.angle < BEACON.calmAngle) this.calmTime += dt;
-
-    this.visibleAngle = Math.max(0, this.angle + wobble);
-    this.checkCapsize(dt);
-    this.slideLooseBlocks(dt);
+    this.trackCalm(step);
+    this.updateSlides(step);
+    this.updateCapsize(step);
   }
 
-  checkCapsize(dt) {
-    if (this.angle >= TILT.bands.capsize) {
+  trackCalm(dt) {
+    if (this.tilt < SOCKET.calmTilt) this.calmTime += dt;
+  }
+
+  updateSlides(dt) {
+    if (this.tilt < TILT.bandSkid) {
+      this.slideTimer = 0;
+      return;
+    }
+    this.slideTimer += dt;
+    while (this.slideTimer >= TILT.slideInterval) {
+      this.slideTimer -= TILT.slideInterval;
+      const dirX = Math.cos(this.leanAngle);
+      const dirZ = Math.sin(this.leanAngle);
+      const loose = this.world.looseBlocks(this.tilt, dirX, dirZ, TILT.slideLimit);
+      if (loose.length === 0) continue;
+      const chance = this.slideChance();
+      for (const block of loose) {
+        if (Math.random() > chance) continue;
+        this.world.setBlock(block.x, block.y, block.z, 0);
+        this.slides++;
+        if (typeof this.onSlide === 'function') this.onSlide(block, dirX, dirZ);
+      }
+    }
+  }
+
+  updateCapsize(dt) {
+    if (this.tilt >= TILT.bandCapsize) {
       this.capsizeTimer += dt;
-      if (this.capsizeTimer >= BALANCE.capsizeHold) this.capsized = true;
+      if (this.capsizeTimer > TILT.capsizeDelay) this.capsized = true;
     } else {
-      this.capsizeTimer = Math.max(0, this.capsizeTimer - dt * 2);
+      this.capsizeTimer = 0;
     }
   }
 
-  slideLooseBlocks(dt) {
-    if (this.angle < TILT.bands.slide) return;
-    this.slideTimer -= dt;
-    if (this.slideTimer > 0) return;
-    this.slideTimer = BALANCE.slideInterval;
-    if (Math.random() > BALANCE.slideChance + (this.angle - TILT.bands.slide) * 0.02) return;
-
-    const count = this.angle > TILT.bands.hardSlide ? 2 : 1;
-    const loose = this.world.looseBlocks(this.dirX, this.dirZ, count);
-    for (const cell of loose) {
-      const weight = blockWeight(cell.id);
-      this.world.set(cell.x, cell.y, cell.z, 0);
-      if (this.onSlide) this.onSlide(cell.x, cell.y, cell.z, cell.id, this.dirX, this.dirZ, weight);
-    }
-  }
-
-  // Shove torque used by the capsize animation and the title screen's slow rocking.
-  setForcedAngle(degrees) {
-    this.forcedAngle = degrees;
-  }
-
-  clearForced() {
-    this.forcedAngle = null;
+  /** Degrees still available before the island turns turtle. */
+  degreesToCapsize() {
+    return Math.max(0, TILT.bandCapsize - this.tilt);
   }
 }
 
-export function torqueForPosition(weight, x, z) {
-  return { x: weight * x, z: weight * z };
-}
-
-export { RAD2DEG, WORLD };
+export default Balance;

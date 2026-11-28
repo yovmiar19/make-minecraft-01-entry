@@ -1,41 +1,80 @@
-// Tuning for FULCRUM ISLE: every number that shapes how the island tips, how the player moves,
-// how a run is scored and how the sky is lit lives here, so the balance can be adjusted in one place.
+// Fulcrum Isle — every tuning number lives here.
+// The rest of the game only reads from this module, so a single edit retunes the whole isle.
 
 export const WORLD = {
-  width: 48,        // voxels along x, coordinates -24 .. 23
-  depth: 48,        // voxels along z
-  yMin: -18,        // lowest voxel layer (the crystal spike reaches down here)
-  yMax: 34,         // highest voxel layer (towers stack up into the sky)
+  sizeX: 48,
+  sizeZ: 48,
+  minX: -24,
+  maxX: 23,
+  minZ: -24,
+  maxZ: 23,
+  minY: -18,
+  maxY: 33,
+  layersY: 52,
   halfExtent: 24,
-  radius: 19.2,     // nominal island radius in blocks
-  surfaceY: 0,      // the flat shelf the player walks on
+  radius: 19.2,
+  shelfY: 0,
+  coastMin: 0.87,
+  coastWobble: 0.2,
+  minDepth: 2,
+  maxDepth: 14,
+  moundThreshold: 0.665,
+  scatterTries: 26,
+  scatterClearance: 6,
 };
 
-// The twist. Torque is measured in "weight blocks" (weight x distance from the pivot). A tilt is
-// the arctangent of applied torque over stiffness, so the island leans quickly at first and then
-// fights back, the way a real floating rock would.
 export const TILT = {
-  stiffness: 520,       // torque that produces a 45 degree lean
-  bands: { slide: 15, skid: 15, hardSlide: 25, capsize: 35 },
-  maxAngle: 74,         // beyond this the run is already over
-  spring: 13,           // how fast the island settles toward its target lean (a block lands, it leans)
-  damping: 6.4,         // rocking damping, tuned just short of critical so the isle still rocks
-  wobble: 0.55,         // idle breathing wobble, degrees
-  pivotY: -1.6,         // the island rotates about this height, not its very bottom
+  stiffness: 520,
+  maxLean: 74,
+  bandSkid: 15,
+  bandHard: 25,
+  bandCapsize: 35,
+  spring: 13,
+  damping: 6.4,
+  wobble: 0.55,
+  wobbleSpeed: 0.9,
+  pivotHeight: -1.6,
+  slideInterval: 0.5,
+  slideChance: 0.55,
+  slideChancePerDegree: 0.02,
+  capsizeDelay: 0.22,
+  slideLimit: 1,
 };
 
-export const BALANCE = {
-  // A beacon socket pulls the island toward itself as the tower rises: the designed hazard. The
-  // pull grows with the square of the tower height, because a tall stack is a lever as well as a
-  // weight, so early towers only brush the first band while late ones can turn the isle over.
-  socketPullBase: 40,
-  socketPullPerBlock: 1,
-  socketPullPerBlockSquared: 3.8,
-  playerWeight: 6,        // walking to the rim alone is worth a couple of degrees
-  slideInterval: 0.5,      // seconds between loose-block slides above 15 degrees
-  slideChance: 0.55,
-  capsizeHold: 0.22,       // seconds above 35 degrees before it goes over
-  fallLimit: -46,          // local y below which the player is lost in the cloud sea
+export const SOCKET = {
+  basePull: 40,
+  pullPerBlock: 1,
+  pullPerBlockSq: 3.8,
+  walkerWeight: 6,
+  firstRadius: 4.6,
+  radiusStep: 1.6,
+  maxRadius: 16.8,
+  coastRadius: 17,
+  minSeparation: 0.12,
+  firstHeight: 4,
+  heightStep: 1.5,
+  goldenAngle: 2.399963229728653,
+  bearingStep: 2.1,
+  initialBearing: 1.15,
+  searchTries: 220,
+  radiusJitter: 1.6,
+  spawnAttempts: 5,
+  beamHeight: 64,
+  calmTilt: 10,
+  calmRate: 4,
+  calmCap: 220,
+  scoreHeight: 10,
+  steadyBeacons: 8,
+  targetBeacons: 8,
+};
+
+export const WIND = {
+  startAfterLit: 2,
+  warnSeconds: 2.1,
+  blowSeconds: 3.4,
+  torque: 132,
+  idleMin: 6,
+  idleMax: 11,
 };
 
 export const PLAYER = {
@@ -46,57 +85,92 @@ export const PLAYER = {
   jumpSpeed: 8.2,
   gravity: 26,
   reach: 6.2,
-  spawn: { x: 0, z: 9 },
-  startInventory: { turf: 12 },
-  skidSoft: 4.6,           // downhill drift just past the first band
-  skidHard: 15.5,          // downhill drift past 25 degrees
-};
-
-export const BEACON = {
-  targetBeacons: 8,        // "Steady Hand" at eight
-  firstHeight: 4,
-  heightStep: 1.5,
-  firstRadius: 4.6,
-  radiusStep: 1.6,
-  maxRadius: 16.8,       // the coastline is ~17 blocks out; endless sockets walk the outer ring
-  beamHeight: 64,
-  calmAngle: 10,           // degrees of tilt under which time counts toward the calm bonus
-  calmRate: 4,             // score per calm second
-  calmCap: 220,
-  windFromBeacon: 3,       // 1-based beacon index where gusts start
-  gustWarn: 2.1,
-  gustLength: 3.4,
-  gustTorque: 132,
+  maxFall: 38,
+  startX: 0,
+  startZ: 9,
+  startTurf: 12,
+  fallLimit: -46,
+  skidStart: 4.6,
+  skidMax: 15.5,
+  skidHardBoost: 1.6,
+  groundAccel: 16,
+  airAccel: 5,
+  step: 0.2,
+  mineCooldown: 0.22,
+  buildCooldown: 0.18,
+  bobAmount: 0.045,
+  bobSpeed: 9,
+  pitchLimit: 1.5533,
+  mouseSensitivity: 0.0026,
 };
 
 export const CAMERA = {
   fov: 74,
   near: 0.08,
   far: 900,
-  orbitRadius: 46,
-  orbitHeight: 19,
-  orbitFov: 50,
+  overviewDistance: 46,
+  overviewHeight: 19,
+  overviewFov: 50,
+  overviewMin: 26,
+  overviewMax: 78,
+  orbitDrift: 0.055,
+  orbitDrag: 0.0055,
+  orbitZoom: 0.018,
 };
 
 export const SKY = {
-  top: '#8f6bd6',
-  mid: '#f0a7b8',
-  horizon: '#ffd6b4',
-  fog: '#f2b6c4',
+  radius: 520,
   fogNear: 150,
   fogFar: 520,
   cloudY: -46,
+  cloudDrop: 0.7,
+  cloudRadius: 500,
+  cloudBankCount: 14,
 };
 
-export const COLORS = {
-  gold: '#ffc85e',
-  teal: '#57e3cf',
-  warn: '#ffb648',
-  danger: '#ff5d55',
-  ink: '#211a3a',
-};
-
-// Settings that only staged screenshot scenes change.
-export const SHOT = {
+export const UI = {
+  gimbalSize: 352,
+  gimbalRing: 128,
+  toastSeconds: 2.0,
+  beaconToastSeconds: 3.5,
+  muteToastSeconds: 1.0,
+  vignetteStart: 12,
   readyFrames: 3,
 };
+
+export const PALETTE = {
+  gold: 0xf4c862,
+  goldCss: '#f4c862',
+  teal: 0x5fe3c8,
+  tealCss: '#5fe3c8',
+  amber: 0xffb454,
+  red: 0xff5a4e,
+  ink: 0x191423,
+  inkCss: '#191423',
+  skyTop: 0x3b2060,
+  skyMid: 0x9a5a9c,
+  skyPink: 0xf08bb5,
+  skyPeach: 0xffc59a,
+  skyHorizon: 0xffe0cf,
+  cloud: 0xffd7e2,
+  fog: 0xffb9c9,
+};
+
+export const DEFAULT_SEED = 7;
+export const TITLE_BASE_LEAN = 3;
+export const TITLE_ROCK = 7.5;
+
+export const CONFIG = {
+  world: WORLD,
+  tilt: TILT,
+  socket: SOCKET,
+  wind: WIND,
+  player: PLAYER,
+  camera: CAMERA,
+  sky: SKY,
+  ui: UI,
+  palette: PALETTE,
+  defaultSeed: DEFAULT_SEED,
+};
+
+export default CONFIG;

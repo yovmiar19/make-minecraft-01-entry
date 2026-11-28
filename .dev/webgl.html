@@ -1,7 +1,19 @@
-<!doctype html><html><body style="margin:0"><canvas id="c" width="1280" height="720"></canvas>
+<!doctype html>
+<html>
+<body style="margin:0;background:#191423">
+<canvas id="c" width="1280" height="720"></canvas>
 <script>
-const gl = document.getElementById('c').getContext('webgl2') || document.getElementById('c').getContext('webgl');
-document.title = gl ? 'WEBGL OK ' + gl.getParameter(gl.VERSION) : 'NO WEBGL';
-gl.clearColor(0.2,0.5,0.8,1); gl.clear(gl.COLOR_BUFFER_BIT);
-const d = document.createElement('div'); d.style.cssText='position:fixed;top:40px;left:40px;color:white;font:30px sans-serif'; d.textContent=document.title; document.body.appendChild(d);
-</script></body></html>
+  const canvas = document.getElementById('c');
+  const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+  document.title = gl ? 'WEBGL OK ' + gl.getParameter(gl.VERSION) : 'NO WEBGL';
+  if (gl) {
+    gl.clearColor(0.2, 0.5, 0.8, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  const note = document.createElement('div');
+  note.style.cssText = 'position:fixed;top:40px;left:40px;color:white;font:30px sans-serif';
+  note.textContent = document.title;
+  document.body.appendChild(note);
+</script>
+</body>
+</html>

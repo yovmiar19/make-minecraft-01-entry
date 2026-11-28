@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "A voxel island that knows its own weight, balanced on a crystal pivot.",
+  "description": "A voxel island that knows its own weight.",
   "scripts": {
     "serve": "node serve.ts",
     "test": "node --test tests/game.test.mjs",

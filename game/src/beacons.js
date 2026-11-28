@@ -1,231 +1,250 @@
-// Beacon sockets: where the next tower has to go, how tall it has to be, the pull it adds to the
-// island, the score a lit beacon is worth and the wind gusts that arrive from the third beacon on.
-// The socket pulls harder as the tower rises, which is the whole reason the isle has to be trimmed.
+// Beacon sockets: where they stand, what they want, what they pay, and the wind that arrives
+// once the isle has had a couple of successes to lose.
 
-import { BEACON, BALANCE, TILT } from './config.js';
-import { mulberry32, clamp } from './random.js';
+import { SOCKET, WIND } from './config.js';
+import { hash2 } from './random.js';
 
-const GOLDEN = 2.399963229728653;
+const TAU = Math.PI * 2;
 
 export class BeaconSystem {
-  constructor(world, balance, seed) {
+  constructor(world, balance, options = {}) {
     this.world = world;
     this.balance = balance;
-    this.seed = seed >>> 0;
-    this.onLit = null;
+    this.seed = world.seed;
     this.sockets = [];
-    this.index = 0;
+    this.index = -1;
+    this.nextIndex = 0;
+    this.litCount = 0;
     this.score = 0;
-    this.calmLog = [];
-    this.calmSinceBeacon = 0;
+    this.calmSeconds = 0;
     this.totalCalm = 0;
     this.totalTime = 0;
-    this.wind = { phase: 'idle', timer: 4.2, dirX: 1, dirZ: 0, strength: 0 };
-    this.steadHand = false;
-    this.createSocket(0);
+    this.steadyHand = false;
+    this.steadyAt = 0;
+    this.windEnabled = options.windEnabled !== false;
+    this.onLit = null;
+    this.onSteady = null;
+    this.onGust = null;
+    this.wind = {
+      phase: 'idle',
+      timer: WIND.idleMin,
+      strength: 0,
+      angle: 0,
+    };
+    this.lastSpot = null;
+    this.createSocket();
   }
 
-  get current() {
+  current() {
     return this.sockets[this.index] ?? null;
   }
 
-  get litCount() {
-    return this.sockets.filter((s) => s.lit).length;
+  targetRadiusFor(i) {
+    return Math.min(
+      SOCKET.maxRadius,
+      SOCKET.firstRadius + i * SOCKET.radiusStep,
+    );
   }
 
-  get targetHeight() {
-    return this.current ? this.current.targetHeight : 0;
+  targetHeightFor(i) {
+    return Math.round(SOCKET.firstHeight + i * SOCKET.heightStep);
   }
 
-  createSocket(index) {
-    const rng = mulberry32(this.seed + index * 7919 + 13);
-    // Each socket sits a step further out than the last, so scoring grows with distance. The
-    // radius is capped at the coastline because endless runs keep asking for sockets forever.
-    const radius = Math.min(BEACON.maxRadius, BEACON.firstRadius + index * BEACON.radiusStep);
-    const targetAngle = index * GOLDEN * 2.1 + rng() * 0.9;
-    const previous = this.sockets[index - 1] ?? null;
-    const floor = previous ? previous.distance + 0.12 : 0;
-    let use = null;
-    for (let attempt = 0; attempt < 5 && !use; attempt++) {
-      const target = Math.max(BEACON.firstRadius, radius - attempt * 1.4);
-      use = this.world.findBeaconSpot(target, targetAngle + attempt * 0.55, rng, floor);
+  createSocket() {
+    const i = this.nextIndex++;
+    const targetRadius = this.targetRadiusFor(i);
+    const spread = (hash2(i * 3 + 1, 17, this.seed + 811) - 0.5) * 0.36;
+    const bearing =
+      SOCKET.initialBearing + i * SOCKET.goldenAngle * SOCKET.bearingStep + spread;
+    const prev = this.lastSpot;
+    let minRadius = prev ? prev.distance + SOCKET.minSeparation : 2.2;
+    let spot = null;
+
+    for (let attempt = 0; attempt < SOCKET.spawnAttempts && spot === null; attempt++) {
+      const shrink = 1 - attempt * 0.06;
+      const tryRadius = Math.max(minRadius + 0.6, targetRadius * shrink);
+      const tryBearing = bearing + attempt * 0.73;
+      const found = this.world.findBeaconSpot(
+        tryRadius,
+        tryBearing,
+        minRadius,
+        i * 13 + attempt,
+      );
+      if (found && (!prev || found.distance > prev.distance + SOCKET.minSeparation - 1e-6)) {
+        spot = found;
+      }
     }
-    // In an endless run the rim runs out of room for a strictly further socket: take any flat
-    // shelf rather than dropping a socket into thin air.
-    for (let attempt = 0; attempt < 5 && !use; attempt++) {
-      const target = Math.max(BEACON.firstRadius, radius - attempt * 1.4);
-      use = this.world.findBeaconSpot(target, targetAngle + attempt * 0.55, rng, 0);
+
+    if (spot === null && prev !== null) {
+      const relaxed = this.world.findBeaconSpot(
+        Math.max(targetRadius, prev.distance + 1.2),
+        bearing + 1.9,
+        prev.distance + 0.02,
+        i * 13 + 97,
+      );
+      if (relaxed) spot = relaxed;
     }
-    if (!use) {
-      const spawn = this.world.findSpawnSpot();
-      use = { x: spawn.x, z: spawn.z, y: spawn.y - 1 };
+
+    if (spot === null) {
+      const spawn = this.world.findSpawn();
+      spot = {
+        x: spawn.x,
+        z: spawn.z,
+        y: spawn.y,
+        distance: Math.hypot(spawn.x, spawn.z),
+        angle: Math.atan2(spawn.z, spawn.x),
+      };
     }
-    const distance = Math.hypot(use.x + 0.5, use.z + 0.5);
+
     const socket = {
-      index,
-      x: use.x,
-      z: use.z,
-      y: use.y,
-      targetHeight: Math.round(BEACON.firstHeight + index * BEACON.heightStep),
-      distance,
-      angle: Math.atan2(use.z + 0.5, use.x + 0.5),
+      index: i,
+      x: spot.x,
+      z: spot.z,
+      y: spot.y,
+      target: this.targetHeightFor(i),
+      distance: spot.distance,
+      angle: spot.angle,
+      targetRadius,
       lit: false,
-      towerHeight: 0,
+      tower: 0,
       litAt: 0,
       glow: 0,
     };
-    this.sockets[index] = socket;
+    this.sockets.push(socket);
+    this.index = this.sockets.length - 1;
+    this.lastSpot = socket;
+
+    if (prev) minRadius = prev.distance;
     return socket;
   }
 
-  reset() {
-    this.sockets = [];
-    this.index = 0;
-    this.score = 0;
-    this.calmSinceBeacon = 0;
-    this.totalCalm = 0;
-    this.totalTime = 0;
-    this.steadHand = false;
-    this.wind = { phase: 'idle', timer: 4.4, dirX: 1, dirZ: 0, strength: 0 };
-    this.createSocket(0);
+  /** The socket pull for a tower of a given height, before direction. */
+  pullMagnitude(height) {
+    const h = Math.max(0, height);
+    return SOCKET.basePull + h * SOCKET.pullPerBlock + SOCKET.pullPerBlockSq * h * h;
   }
 
-  update(dt) {
-    const socket = this.current;
-    if (!socket) return;
-    this.totalTime += dt;
+  socketPull() {
+    const s = this.current();
+    if (!s) return { x: 0, z: 0 };
+    const d = Math.max(s.distance, 1e-6);
+    const mag = this.pullMagnitude(s.tower);
+    return { x: (s.x / d) * mag, z: (s.z / d) * mag };
+  }
 
-    if (this.balance.angle < BEACON.calmAngle) {
-      this.calmSinceBeacon += dt;
+  lightSocket(socket) {
+    if (socket.lit) return;
+    socket.lit = true;
+    socket.litAt = this.totalTime;
+    socket.glow = 1;
+    this.litCount++;
+    const base = Math.round(socket.target * socket.distance * SOCKET.scoreHeight);
+    const bonus = Math.min(SOCKET.calmCap, Math.round(this.calmSeconds * SOCKET.calmRate));
+    const gained = base + bonus;
+    this.score += gained;
+    this.calmSeconds = 0;
+
+    if (this.litCount >= SOCKET.steadyBeacons && !this.steadyHand) {
+      this.steadyHand = true;
+      this.steadyAt = this.litCount;
+      if (typeof this.onSteady === 'function') this.onSteady(this.litCount);
+    }
+    if (typeof this.onLit === 'function') {
+      this.onLit(socket, { base, bonus, gained, score: this.score });
+    }
+    this.createSocket();
+  }
+
+  update(dt, walkerHeading = 0) {
+    this.totalTime += dt;
+    const calm = this.balance.tilt < SOCKET.calmTilt;
+    if (calm) {
+      this.calmSeconds += dt;
       this.totalCalm += dt;
     }
 
-    this.updateTower(socket);
+    const socket = this.current();
+    if (socket) {
+      socket.tower = this.world.towerHeight(socket.x, socket.z, socket.y);
+      if (!socket.lit && socket.tower >= socket.target) this.lightSocket(socket);
+      socket.glow += ((socket.lit ? 1 : 0.18) - socket.glow) * Math.min(1, dt * 2.2);
+    }
+
+    const pull = this.socketPull();
+    this.balance.beaconPull.x = pull.x;
+    this.balance.beaconPull.z = pull.z;
+
     this.updateWind(dt);
-    this.applyPull(dt, socket);
+    this.balance.windTorque.x = Math.cos(this.wind.angle) * WIND.torque * this.wind.strength;
+    this.balance.windTorque.z = Math.sin(this.wind.angle) * WIND.torque * this.wind.strength;
+
+    return {
+      calm,
+      pull,
+      calmShare: this.totalTime > 0 ? this.totalCalm / this.totalTime : 0,
+      bearingToSocket: socket ? this.bearingToSocket(socket, walkerHeading) : 0,
+    };
   }
 
-  updateTower(socket) {
-    const baseY = this.world.surfaceTop(socket.x, socket.z);
-    if (baseY === null) {
-      socket.towerHeight = 0;
-      return;
-    }
-    // The tower counts from the shelf the socket sits on, so any stack in that column counts.
-    let height = 0;
-    for (let i = 1; i < 42; i++) {
-      if (this.world.solidAt(socket.x, socket.y + i, socket.z)) height += 1;
-      else break;
-    }
-    socket.towerHeight = height;
-    if (!socket.lit && height >= socket.targetHeight) this.lightBeacon(socket);
+  bearingToSocket(socket, walkerHeading) {
+    // The yaw that would face the socket, given forward = (-sin yaw, -cos yaw).
+    const worldBearing = Math.atan2(-socket.x, -socket.z);
+    let delta = worldBearing - walkerHeading;
+    while (delta > Math.PI) delta -= TAU;
+    while (delta < -Math.PI) delta += TAU;
+    return delta;
   }
 
-  lightBeacon(socket) {
-    socket.lit = true;
-    socket.litAt = this.totalTime;
-    const distance = Math.hypot(socket.x + 0.5, socket.z + 0.5);
-    const base = Math.round(socket.targetHeight * distance * 10);
-    const calmBonus = Math.min(BEACON.calmCap, Math.round(this.calmSinceBeacon * BEACON.calmRate));
-    const gained = base + calmBonus;
-    this.score += gained;
-    this.calmLog.push(calmBonus);
-    this.calmSinceBeacon = 0;
-
-    const wasSteady = this.steadHand;
-    if (this.litCount >= BEACON.targetBeacons) this.steadHand = true;
-
-    if (this.onLit) {
-      this.onLit({
-        index: socket.index,
-        base,
-        calmBonus,
-        gained,
-        score: this.score,
-        litCount: this.litCount,
-        steady: this.steadHand && !wasSteady,
-        endless: this.steadHand,
-        x: socket.x,
-        z: socket.z,
-      });
-    }
-
-    this.index += 1;
-    this.createSocket(this.index);
+  windInfo() {
+    return {
+      phase: this.wind.phase,
+      seconds: Math.max(0, this.wind.timer),
+      strength: this.wind.strength,
+      angle: this.wind.angle,
+    };
   }
 
-  // The socket's own torque: it grows as the tower grows, so progress is the danger.
-  applyPull(dt, socket) {
-    const height = socket.towerHeight;
-    const magnitude =
-      BALANCE.socketPullBase +
-      height * BALANCE.socketPullPerBlock +
-      height * height * BALANCE.socketPullPerBlockSquared;
-    const cx = Math.cos(socket.angle);
-    const cz = Math.sin(socket.angle);
-    let x = cx * magnitude;
-    let z = cz * magnitude;
-    x += this.wind.dirX * this.wind.strength;
-    z += this.wind.dirZ * this.wind.strength;
-    this.balance.setExternalTorque(x, z);
+  startGust(angle = null) {
+    this.wind.phase = 'blow';
+    this.wind.timer = WIND.blowSeconds;
+    this.wind.strength = 0;
+    if (angle !== null) this.wind.angle = angle;
+    if (typeof this.onGust === 'function') this.onGust('blow', this.wind.angle);
   }
 
   updateWind(dt) {
-    const active = this.index + 1 >= BEACON.windFromBeacon;
-    const wind = this.wind;
-    if (!active) {
-      wind.phase = 'idle';
-      wind.strength = 0;
+    if (!this.windEnabled || this.litCount < WIND.startAfterLit) {
+      this.wind.phase = 'idle';
+      this.wind.strength = 0;
+      this.wind.timer = Math.max(0, WIND.idleMin - this.totalTime * 0.01);
       return;
     }
-    wind.timer -= dt;
-    if (wind.phase === 'idle' && wind.timer <= 0) {
-      wind.phase = 'warn';
-      wind.timer = BEACON.gustWarn;
-      const rng = mulberry32(this.seed + Math.floor(this.totalTime * 1000));
-      const angle = rng() * Math.PI * 2;
-      wind.dirX = Math.cos(angle);
-      wind.dirZ = Math.sin(angle);
-      wind.strength = 0;
-    } else if (wind.phase === 'warn' && wind.timer <= 0) {
-      wind.phase = 'blast';
-      wind.timer = BEACON.gustLength;
-    } else if (wind.phase === 'blast' && wind.timer <= 0) {
-      wind.phase = 'idle';
-      wind.timer = 6 + Math.random() * 5;
-      wind.strength = 0;
-    }
-    if (wind.phase === 'blast') {
-      const progress = 1 - wind.timer / BEACON.gustLength;
-      const envelope = Math.sin(Math.min(1, progress) * Math.PI);
-      wind.strength = BEACON.gustTorque * envelope;
+    this.wind.timer -= dt;
+    if (this.wind.phase === 'idle') {
+      this.wind.strength = 0;
+      if (this.wind.timer <= 0) {
+        this.wind.phase = 'warn';
+        this.wind.timer = WIND.warnSeconds;
+        this.wind.angle = Math.random() * TAU;
+        if (typeof this.onGust === 'function') this.onGust('warn', this.wind.angle);
+      }
+    } else if (this.wind.phase === 'warn') {
+      this.wind.strength = 0;
+      if (this.wind.timer <= 0) {
+        this.wind.phase = 'blow';
+        this.wind.timer = WIND.blowSeconds;
+        if (typeof this.onGust === 'function') this.onGust('blow', this.wind.angle);
+      }
     } else {
-      wind.strength = 0;
+      const progress = Math.min(1, Math.max(0, 1 - this.wind.timer / WIND.blowSeconds));
+      this.wind.strength = Math.sin(progress * Math.PI);
+      if (this.wind.timer <= 0) {
+        this.wind.phase = 'idle';
+        this.wind.strength = 0;
+        this.wind.timer = WIND.idleMin + Math.random() * (WIND.idleMax - WIND.idleMin);
+      }
     }
-  }
-
-  windIntensity() {
-    return this.wind.strength / BEACON.gustTorque;
-  }
-
-  windSecondsLeft() {
-    return Math.max(0, this.wind.timer);
-  }
-
-  calmPercent() {
-    return this.totalTime > 0 ? clamp(this.totalCalm / this.totalTime, 0, 1) : 0;
-  }
-
-  // Used by the HUD arrow: where the active socket is relative to the player's heading.
-  bearingFrom(x, z, yaw) {
-    const socket = this.current;
-    if (!socket) return 0;
-    const dx = socket.x + 0.5 - x;
-    const dz = socket.z + 0.5 - z;
-    return yaw - Math.atan2(-dx, -dz);
-  }
-
-  angleToCapsize() {
-    return Math.max(0, TILT.bands.capsize - this.balance.angle);
   }
 }
+
+export default BeaconSystem;

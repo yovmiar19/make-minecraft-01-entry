@@ -1,12 +1,12 @@
-// All sound is synthesized here with WebAudio: no files, no samples. A pair of detuned oscillators
-// creak like stressed timber and climb in pitch as the isle leans, a low groan swells near capsize,
-// Leadstone lands with a heavy thunk, a lit beacon rings a small gold chime and gusts breathe
-// filtered noise past the player.
+// All sound is synthesised with WebAudio. Nothing is loaded: a pair of detuned oscillators creak
+// as the isle leans, a low groan swells near capsize, filtered noise is the wind, and short
+// envelopes cover mining, building, beacons, gusts and interface clicks.
 
 export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.master = null;
+    this.noiseBuffer = null;
     this.creakGain = null;
     this.creakOscA = null;
     this.creakOscB = null;
@@ -16,8 +16,7 @@ export class AudioEngine {
     this.windGain = null;
     this.ready = false;
     this.muted = false;
-    this.lastCreak = 0;
-    this.noiseBuffer = null;
+    this.lastPop = 0;
   }
 
   async unlock() {
@@ -64,14 +63,15 @@ export class AudioEngine {
 
     this.creakOscA = ctx.createOscillator();
     this.creakOscA.type = 'sawtooth';
-    this.creakOscA.frequency.value = 64;
-    this.creakOscB = ctx.createOscillator();
-    this.creakOscB.type = 'triangle';
-    this.creakOscB.frequency.value = 91;
+    this.creakOscA.frequency.value = 62;
     const gainA = ctx.createGain();
     gainA.gain.value = 0.24;
     this.creakOscA.connect(gainA);
     gainA.connect(this.creakFilter);
+
+    this.creakOscB = ctx.createOscillator();
+    this.creakOscB.type = 'triangle';
+    this.creakOscB.frequency.value = 92;
     const gainB = ctx.createGain();
     gainB.gain.value = 0.18;
     this.creakOscB.connect(gainB);
@@ -129,33 +129,31 @@ export class AudioEngine {
     }
   }
 
-  update(dt, tilt, windIntensity, warning) {
+  update(dt, tilt, windStrength, warning) {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
-    const lean = Math.min(1, tilt / 35);
-    const creakFreq = 52 + tilt * 4.6;
+    const lean = Math.min(1, Math.max(0, tilt) / 35);
+    const creakFreq = 52 + Math.max(0, tilt) * 4.6;
     this.creakOscA.frequency.setTargetAtTime(creakFreq, t, 0.12);
     this.creakOscB.frequency.setTargetAtTime(creakFreq * 1.48, t, 0.12);
-    this.creakFilter.frequency.setTargetAtTime(260 + tilt * 26, t, 0.15);
+    this.creakFilter.frequency.setTargetAtTime(260 + Math.max(0, tilt) * 26, t, 0.15);
     const creakLevel = tilt < 1.5 ? 0.015 : 0.02 + Math.pow(lean, 1.3) * 0.2;
     this.creakGain.gain.setTargetAtTime(creakLevel, t, 0.08);
 
     const groanLevel = tilt > 25 ? Math.pow((tilt - 25) / 10, 1.6) * 0.34 : 0;
     this.groanGain.gain.setTargetAtTime(groanLevel, t, 0.25);
-    if (this.groanOsc) this.groanOsc.frequency.setTargetAtTime(38 + lean * 9, t, 0.3);
+    this.groanOsc.frequency.setTargetAtTime(38 + lean * 9, t, 0.3);
 
-    const windLevel = Math.max(windIntensity * 0.28, warning ? 0.05 : 0);
+    const windLevel = Math.max(windStrength * 0.28, warning ? 0.05 : 0);
     this.windGain.gain.setTargetAtTime(windLevel, t, 0.3);
 
-    // Occasional timber pops while the island is leaning hard.
-    if (tilt > 11 && t - this.lastCreak > 1.7 - lean * 0.9) {
-      this.lastCreak = t;
+    if (tilt > 11 && t - this.lastPop > 1.7 - lean * 0.9) {
+      this.lastPop = t;
       this.woodPop(0.06 + lean * 0.12);
     }
   }
 
   woodPop(level) {
-    if (!this.ready) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const source = ctx.createBufferSource();
@@ -182,8 +180,7 @@ export class AudioEngine {
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    const startFreq = 150 - Math.min(80, weight * 12);
-    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.setValueAtTime(150 - Math.min(80, weight * 12), t);
     osc.frequency.exponentialRampToValueAtTime(42, t + 0.22);
     const gain = ctx.createGain();
     const level = 0.18 + Math.min(0.3, weight * 0.06);
@@ -233,11 +230,11 @@ export class AudioEngine {
     if (!this.ready) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const partials = [523.25, 659.25, 783.99, 1046.5];
-    partials.forEach((freq, index) => {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((frequency, index) => {
       const osc = ctx.createOscillator();
       osc.type = index % 2 === 0 ? 'sine' : 'triangle';
-      osc.frequency.value = freq;
+      osc.frequency.value = frequency;
       const gain = ctx.createGain();
       const start = t + index * 0.055;
       gain.gain.setValueAtTime(0, start);
@@ -308,3 +305,5 @@ export class AudioEngine {
     osc.stop(t + 0.14);
   }
 }
+
+export default AudioEngine;
