@@ -1,5 +1,9 @@
 # Fulcrum Isle
 
+[![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![rank](https://make.fun/badge/make-minecraft-01/yovmiar19/make-minecraft-01-entry/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![reward](https://make.fun/badge/make-minecraft-01/yovmiar19/make-minecraft-01-entry/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+
 A voxel island floats on a single crystal pivot, and it knows its own weight.
 
 You are a small walker on the shelf. The next **beacon socket** is marked with a gold ring: stack
