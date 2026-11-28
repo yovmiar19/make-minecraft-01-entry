@@ -1,43 +1,98 @@
-// Every tuning number of Pocket Quarry in one place: the world's size, the blocks, the player's
-// body and speed, and how far it reaches. Tiles are the unit of length; seconds the unit of time.
+// Tuning for FULCRUM ISLE: every number that shapes how the island tips, how the player moves,
+// how a run is scored and how the sky is lit lives here, so the balance can be adjusted in one place.
 
-/** The fixed simulation step, in seconds. */
-export const STEP = 1 / 60;
-/** The drawing surface, in pixels; the canvas is scaled to the window. */
-export const VIEW = { width: 1280, height: 720 };
-/** One tile on screen, in pixels. */
-export const TILE = 32;
-/** The world, in tiles. */
-export const WORLD = { width: 72, height: 44, surface: 14 };
-/** How many gems a world hides, and how many lava pools lie at its bottom. */
-export const GEMS = 6;
-export const LAVA_POOLS = 4;
-/** Every this many seconds each loose block with air under it falls one tile: the twist. */
-export const FALL_EVERY = 0.12;
+export const WORLD = {
+  width: 48,        // voxels along x, coordinates -24 .. 23
+  depth: 48,        // voxels along z
+  yMin: -18,        // lowest voxel layer (the crystal spike reaches down here)
+  yMax: 34,         // highest voxel layer (towers stack up into the sky)
+  halfExtent: 24,
+  radius: 19.2,     // nominal island radius in blocks
+  surfaceY: 0,      // the flat shelf the player walks on
+};
 
-export const AIR = 0;
-export const GRASS = 1;
-export const DIRT = 2;
-export const STONE = 3;
-export const SAND = 4;
-export const GEM = 5;
-export const LAVA = 6;
-export const BEDROCK = 7;
+// The twist. Torque is measured in "weight blocks" (weight x distance from the pivot). A tilt is
+// the arctangent of applied torque over stiffness, so the island leans quickly at first and then
+// fights back, the way a real floating rock would.
+export const TILT = {
+  stiffness: 520,       // torque that produces a 45 degree lean
+  bands: { slide: 15, skid: 15, hardSlide: 25, capsize: 35 },
+  maxAngle: 74,         // beyond this the run is already over
+  spring: 5.4,          // how fast the island settles toward its target lean
+  damping: 3.1,         // rocking damping
+  wobble: 0.55,         // idle breathing wobble, degrees
+  pivotY: -1.6,         // the island rotates about this height, not its very bottom
+};
 
-/** Each block kind: its name, its flat colour, whether it is solid, and whether it falls when nothing holds it. */
-export const BLOCKS = [
-  { name: 'Air', color: null, solid: false, loose: false },
-  { name: 'Grass', color: '#4f9a3a', solid: true, loose: false },
-  { name: 'Dirt', color: '#8a5a36', solid: true, loose: false },
-  { name: 'Stone', color: '#7b7f87', solid: true, loose: false },
-  { name: 'Sand', color: '#d8c27a', solid: true, loose: true },
-  { name: 'Gem', color: '#43d1e0', solid: true, loose: false },
-  { name: 'Lava', color: '#e2541c', solid: false, loose: false },
-  { name: 'Bedrock', color: '#2c2d33', solid: true, loose: false },
-];
+export const BALANCE = {
+  // A beacon socket pulls the island toward itself as the tower rises: the designed hazard.
+  socketPullBase: 40,
+  socketPullPerBlock: 14,
+  playerWeight: 6,        // walking to the rim alone is worth a couple of degrees
+  slideInterval: 0.5,      // seconds between loose-block slides above 15 degrees
+  slideChance: 0.55,
+  capsizeHold: 0.22,       // seconds above 35 degrees before it goes over
+  fallLimit: -46,          // local y below which the player is lost in the cloud sea
+};
 
-/** The blocks the player can place, in hotbar order (keys 1 to 3); grass digs out as dirt. */
-export const HOTBAR = [DIRT, SAND, STONE];
+export const PLAYER = {
+  eyeHeight: 1.62,
+  halfWidth: 0.32,
+  height: 1.76,
+  walkSpeed: 5.1,
+  jumpSpeed: 8.2,
+  gravity: 26,
+  reach: 6.2,
+  spawn: { x: 0, z: 9 },
+  startInventory: { turf: 12 },
+  skidSoft: 4.6,           // downhill drift just past the first band
+  skidHard: 15.5,          // downhill drift past 25 degrees
+};
 
-export const PLAYER = { width: 0.75, height: 1.7, speed: 6, jump: 11.5, gravity: 32, reach: 4.5 };
-export const BEST_KEY = 'pocket-quarry-best';
+export const BEACON = {
+  targetBeacons: 8,        // "Steady Hand" at eight
+  firstHeight: 4,
+  heightStep: 1.5,
+  firstRadius: 4.6,
+  radiusStep: 1.6,
+  beamHeight: 64,
+  calmAngle: 10,           // seconds under this tilt count toward the calm bonus
+  calmRate: 4,             // score per calm second
+  calmCap: 220,
+  windFromBeacon: 3,       // 1-based beacon index where gusts start
+  gustWarn: 2.1,
+  gustLength: 3.4,
+  gustTorque: 132,
+};
+
+export const CAMERA = {
+  fov: 74,
+  near: 0.08,
+  far: 900,
+  orbitRadius: 46,
+  orbitHeight: 19,
+  orbitFov: 50,
+};
+
+export const SKY = {
+  top: '#8f6bd6',
+  mid: '#f0a7b8',
+  horizon: '#ffd6b4',
+  fog: '#f2b6c4',
+  fogNear: 150,
+  fogFar: 520,
+  cloudY: -46,
+};
+
+export const COLORS = {
+  gold: '#ffc85e',
+  teal: '#57e3cf',
+  warn: '#ffb648',
+  danger: '#ff5d55',
+  ink: '#211a3a',
+};
+
+// Settings that only staged screenshot scenes change.
+export const SHOT = {
+  readyFrames: 3,
+};

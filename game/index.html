@@ -3,14 +3,391 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Quarry</title>
+<title>Fulcrum Isle</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; touch-action: none; }
+  :root {
+    --ink: #211a3a;
+    --ink-soft: #4b3f6b;
+    --paper: #fff6ee;
+    --gold: #ffc85e;
+    --teal: #57e3cf;
+    --warn: #ffb648;
+    --danger: #ff5d55;
+    --panel: rgba(26, 20, 44, 0.62);
+    --panel-line: rgba(255, 246, 238, 0.22);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #1b1730; color: var(--paper);
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  .hidden { display: none !important; }
+
+  /* ---------- top left: score and run state ---------- */
+  #stats {
+    position: absolute; left: 22px; top: 18px;
+    padding: 12px 18px 12px 14px;
+    background: var(--panel);
+    border: 1px solid var(--panel-line);
+    border-radius: 14px;
+    backdrop-filter: blur(5px);
+    min-width: 194px;
+  }
+  #stats .label {
+    font-size: 10px; letter-spacing: 3px; text-transform: uppercase;
+    color: rgba(255, 246, 238, 0.6); margin-bottom: 2px;
+  }
+  #scoreValue {
+    font-size: 30px; font-weight: 700; letter-spacing: 1px;
+    color: var(--gold); line-height: 1;
+    text-shadow: 0 0 18px rgba(255, 200, 94, 0.45);
+    font-variant-numeric: tabular-nums;
+  }
+  #beaconRow {
+    display: flex; align-items: center; gap: 8px; margin-top: 9px;
+    font-size: 13px; letter-spacing: 1.5px; color: rgba(255, 246, 238, 0.85);
+  }
+  #beaconPips { display: flex; gap: 3px; }
+  #beaconPips i {
+    width: 7px; height: 13px; border-radius: 2px;
+    background: rgba(255, 246, 238, 0.18);
+    border: 1px solid rgba(255, 246, 238, 0.22);
+  }
+  #beaconPips i.lit { background: var(--gold); border-color: var(--gold); box-shadow: 0 0 8px var(--gold); }
+  #runState {
+    margin-top: 7px; font-size: 10px; letter-spacing: 2.5px;
+    text-transform: uppercase; color: var(--teal);
+  }
+
+  /* ---------- top centre: objective ---------- */
+  #objective {
+    position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 13px;
+    padding: 9px 16px 9px 12px;
+    background: var(--panel); border: 1px solid var(--panel-line);
+    border-radius: 999px; backdrop-filter: blur(5px);
+  }
+  #beaconArrow {
+    width: 30px; height: 30px; flex: 0 0 30px;
+    display: grid; place-items: center;
+  }
+  #beaconArrow svg { width: 30px; height: 30px; display: block; transform-origin: 50% 50%; }
+  #objectiveText { line-height: 1.15; }
+  #objectiveTitle {
+    font-size: 10px; letter-spacing: 2.6px; text-transform: uppercase;
+    color: rgba(255, 246, 238, 0.6);
+  }
+  #objectiveMain {
+    font-size: 15px; letter-spacing: 1px; color: var(--paper);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  #objectiveMain b { color: var(--gold); font-size: 19px; }
+  #towerTrack {
+    margin-top: 5px; width: 168px; height: 5px; border-radius: 3px;
+    background: rgba(255, 246, 238, 0.16); overflow: hidden;
+  }
+  #towerFill { height: 100%; width: 0%; background: var(--gold); box-shadow: 0 0 10px var(--gold); transition: width 140ms linear; }
+
+  /* ---------- wind ---------- */
+  #wind {
+    position: absolute; top: 84px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 14px; border-radius: 999px;
+    background: rgba(255, 182, 72, 0.16);
+    border: 1px solid rgba(255, 182, 72, 0.5);
+    color: #ffe4b2; font-size: 11px; letter-spacing: 2.4px; text-transform: uppercase;
+    opacity: 0; transition: opacity 160ms linear;
+  }
+  #wind.on { opacity: 1; }
+  #wind.blast { background: rgba(255, 182, 72, 0.34); animation: pulse 0.5s infinite alternate; }
+  @keyframes pulse { from { box-shadow: 0 0 0 rgba(255, 182, 72, 0); } to { box-shadow: 0 0 24px rgba(255, 182, 72, 0.7); } }
+
+  /* ---------- gimbal ---------- */
+  #gimbalWrap {
+    position: absolute; right: 22px; bottom: 22px;
+    width: 176px; height: 176px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 40%, rgba(46, 38, 74, 0.82), rgba(20, 16, 36, 0.9));
+    border: 1px solid var(--panel-line);
+    box-shadow: 0 8px 30px rgba(10, 6, 24, 0.5);
+  }
+  #gimbal { width: 100%; height: 100%; display: block; }
+  #gimbalCaption {
+    position: absolute; left: 0; right: 0; bottom: 9px; text-align: center;
+    font-size: 8.5px; letter-spacing: 3px; text-transform: uppercase;
+    color: rgba(255, 246, 238, 0.45);
+  }
+
+  /* ---------- hotbar ---------- */
+  #hotbar {
+    position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+    display: flex; gap: 7px;
+  }
+  .slot {
+    width: 86px; padding: 7px 6px 6px;
+    background: var(--panel); border: 1px solid var(--panel-line);
+    border-radius: 12px; text-align: center;
+    transition: transform 120ms ease, border-color 120ms ease;
+  }
+  .slot.sel {
+    border-color: var(--gold); transform: translateY(-6px);
+    box-shadow: 0 0 18px rgba(255, 200, 94, 0.35);
+  }
+  .slot .swatch {
+    width: 26px; height: 26px; margin: 0 auto 5px; border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    box-shadow: inset 0 -7px 10px rgba(0, 0, 0, 0.28);
+  }
+  .slot .name { font-size: 9.5px; letter-spacing: 1.3px; text-transform: uppercase; color: rgba(255, 246, 238, 0.8); }
+  .slot .weight { font-size: 9px; letter-spacing: 0.6px; color: var(--teal); margin-top: 2px; }
+  .slot { position: relative; }
+  .slot .count {
+    position: absolute; right: 7px; top: 4px;
+    font-size: 11px; font-weight: 700;
+    color: var(--paper); text-shadow: 0 1px 3px #000;
+  }
+  .slot.empty { opacity: 0.42; }
+  .slot .key {
+    position: absolute; left: 6px; top: 4px;
+    font-size: 8px; color: rgba(255, 246, 238, 0.45);
+  }
+
+  /* ---------- screen edge tint / vignette ---------- */
+  #vignette {
+    position: absolute; inset: 0;
+    box-shadow: inset 0 0 0 rgba(255, 60, 60, 0);
+    transition: box-shadow 120ms linear;
+    mix-blend-mode: screen;
+  }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+
+  /* ---------- reticle ---------- */
+  #reticle {
+    position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
+    transform: translate(-50%, -50%);
+  }
+  #reticle::before, #reticle::after {
+    content: ""; position: absolute; background: rgba(255, 246, 238, 0.85);
+    box-shadow: 0 0 4px rgba(0, 0, 0, 0.6);
+  }
+  #reticle::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
+  #reticle::after { top: 50%; left: 0; height: 2px; width: 100%; transform: translateY(-50%); }
+  #reticle.target::before, #reticle.target::after { background: var(--gold); }
+
+  /* ---------- toast / hint ---------- */
+  #toast {
+    position: absolute; left: 50%; top: 33%; transform: translate(-50%, 0);
+    font-size: 22px; letter-spacing: 2px; color: var(--gold);
+    text-shadow: 0 2px 20px rgba(255, 200, 94, 0.6);
+    opacity: 0; transition: opacity 260ms ease, transform 260ms ease;
+    text-align: center; white-space: nowrap;
+  }
+  #toast.on { opacity: 1; transform: translate(-50%, -12px); }
+  #toast small { display: block; font-size: 12px; letter-spacing: 3px; color: rgba(255, 246, 238, 0.75); margin-top: 6px; }
+  #hint {
+    position: absolute; left: 22px; bottom: 26px;
+    font-size: 10px; letter-spacing: 1.8px; text-transform: uppercase;
+    color: rgba(255, 246, 238, 0.5); white-space: nowrap;
+  }
+  #overviewTag {
+    position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%);
+    font-size: 10px; letter-spacing: 3px; text-transform: uppercase;
+    color: var(--teal); opacity: 0; transition: opacity 200ms;
+  }
+  #overviewTag.on { opacity: 1; }
+
+  /* ---------- overlays ---------- */
+  .screen {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: radial-gradient(ellipse at 50% 30%, rgba(43, 31, 68, 0.25), rgba(16, 12, 30, 0.78));
+  }
+  #titleScreen {
+    justify-items: start; padding-left: 5vw;
+    background: radial-gradient(ellipse at 72% 42%, rgba(43, 31, 68, 0.08), rgba(16, 12, 30, 0.72));
+  }
+  #titleScreen .panel { text-align: left; }
+  #titleScreen .logo .word { font-size: 64px; }
+  #titleScreen .controls { justify-content: flex-start; }
+  #titleScreen .rule { margin-left: 0; }
+  #capsizedScreen .panel { background: rgba(30, 14, 26, 0.55); }
+  .panel {
+    text-align: center; padding: 34px 46px 30px;
+    background: rgba(24, 18, 42, 0.52);
+    border: 1px solid rgba(255, 246, 238, 0.16);
+    border-radius: 26px;
+    box-shadow: 0 30px 80px rgba(8, 5, 20, 0.55);
+    backdrop-filter: blur(7px);
+  }
+  .logo { line-height: 0.92; }
+  .logo .word {
+    display: block;
+    font-size: 68px; font-weight: 800; letter-spacing: 9px;
+    background: linear-gradient(180deg, #fff4dd 10%, #ffc85e 55%, #ff9c6b 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 6px 26px rgba(255, 170, 90, 0.35));
+  }
+  .logo .isle {
+    display: block; margin-top: 4px;
+    font-size: 21px; letter-spacing: 15px; font-weight: 400;
+    color: var(--teal); text-transform: uppercase;
+    text-shadow: 0 0 22px rgba(87, 227, 207, 0.45);
+  }
+  .tagline {
+    margin: 16px 0 0; font-size: 12px; letter-spacing: 3.4px;
+    text-transform: uppercase; color: rgba(255, 246, 238, 0.62);
+  }
+  .rule {
+    margin: 22px auto 0; max-width: 430px;
+    font-size: 13.5px; line-height: 1.65; color: rgba(255, 246, 238, 0.82);
+  }
+  .rule b { color: var(--gold); font-weight: 600; }
+  .controls {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px;
+    margin: 20px auto 0; max-width: 470px;
+    font-size: 10.5px; letter-spacing: 1.6px; text-transform: uppercase;
+    color: rgba(255, 246, 238, 0.55);
+  }
+  .controls kbd {
+    display: inline-block; min-width: 17px; padding: 1px 5px; margin-right: 4px;
+    border: 1px solid rgba(255, 246, 238, 0.3); border-radius: 4px;
+    font-family: inherit; font-size: 10px; color: var(--paper);
+  }
+  button.primary {
+    pointer-events: auto; cursor: pointer;
+    margin-top: 26px; padding: 15px 54px;
+    font-family: inherit; font-size: 15px; font-weight: 700;
+    letter-spacing: 5px; text-transform: uppercase;
+    color: #2a1d12;
+    background: linear-gradient(180deg, #ffe6a9, #ffc85e 45%, #f0a53f);
+    border: none; border-radius: 999px;
+    box-shadow: 0 8px 26px rgba(255, 180, 90, 0.45), inset 0 -3px 0 rgba(120, 70, 20, 0.35);
+    transition: transform 130ms ease, box-shadow 130ms ease;
+  }
+  button.primary:hover { transform: translateY(-2px); box-shadow: 0 12px 32px rgba(255, 180, 90, 0.55); }
+  button.primary:active { transform: translateY(1px); }
+  .small-note { margin-top: 14px; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: rgba(255, 246, 238, 0.42); }
+
+  #capsizedScreen { background: radial-gradient(ellipse at 50% 45%, rgba(70, 22, 30, 0.42), rgba(10, 7, 18, 0.9)); }
+  #capsizedScreen .word {
+    font-size: 48px; letter-spacing: 10px; font-weight: 800;
+    color: #ff8a72; text-shadow: 0 0 34px rgba(255, 90, 70, 0.45);
+  }
+  #capsizedReason { margin-top: 10px; font-size: 12px; letter-spacing: 3px; text-transform: uppercase; color: rgba(255, 246, 238, 0.6); }
+  .finalScore { margin-top: 22px; font-size: 44px; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
+  .finalLine { font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: rgba(255, 246, 238, 0.55); }
+  .finalRow { display: flex; gap: 34px; justify-content: center; margin-top: 20px; }
+
+  #loading {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: #1b1730; color: rgba(255, 246, 238, 0.6);
+    font-size: 11px; letter-spacing: 5px; text-transform: uppercase; z-index: 10;
+  }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Pocket Quarry: dig through the block ground, place blocks and bring up six gems"></canvas>
+<canvas id="scene" aria-label="Fulcrum Isle: a 3D voxel island balanced on a crystal pivot"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="vignette"></div>
+
+  <div id="stats">
+    <div class="label">Score</div>
+    <div id="scoreValue">0</div>
+    <div id="beaconRow">
+      <span id="beaconPips"></span>
+      <span id="beaconCount">0 / 8</span>
+    </div>
+    <div id="runState">Trim the island</div>
+  </div>
+
+  <div id="objective">
+    <div id="beaconArrow">
+      <svg viewBox="0 0 30 30" aria-hidden="true">
+        <path d="M15 3 L23 20 L15 16 L7 20 Z" fill="#ffc85e" stroke="#3b2a12" stroke-width="1.2" />
+      </svg>
+    </div>
+    <div id="objectiveText">
+      <div id="objectiveTitle">Beacon socket</div>
+      <div id="objectiveMain">Tower <b id="towerHeight">0</b> / <span id="towerTarget">4</span></div>
+      <div id="towerTrack"><div id="towerFill"></div></div>
+    </div>
+  </div>
+
+  <div id="wind">
+    <svg viewBox="0 0 24 16" width="20" height="13" aria-hidden="true">
+      <path d="M1 5h13a3 3 0 1 0-3-3M1 10h17a3 3 0 1 1-3 3" fill="none" stroke="#ffe4b2" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>
+    <span id="windLabel">Gust inbound</span>
+  </div>
+
+  <div id="hint">WASD move · Space jump · LMB mine · RMB build · C overview · R restart</div>
+
+  <div id="reticle"></div>
+  <div id="toast"></div>
+  <div id="overviewTag">Overview · island tilt live · C to return</div>
+
+  <div id="gimbalWrap">
+    <canvas id="gimbal" width="352" height="352"></canvas>
+    <div id="gimbalCaption">Tilt</div>
+  </div>
+
+  <div id="hotbar"></div>
+</div>
+
+<div id="titleScreen" class="screen hidden">
+  <div class="panel">
+    <div class="logo">
+      <span class="word">FULCRUM</span>
+      <span class="isle">Isle</span>
+    </div>
+    <p class="tagline">A voxel island that knows its own weight</p>
+    <p class="rule">
+      Raise a tower on the lit <b>beacon socket</b> to light it &mdash; but every block you stack
+      pulls the island over. Dig heavy stone from the high side, ferry it across the pivot and
+      stack it as <b>counterweight</b> before the tilt passes <b>35&deg;</b> and the island turns turtle.
+    </p>
+    <div class="controls">
+      <span><kbd>WASD</kbd>Walk</span>
+      <span><kbd>Space</kbd>Jump</span>
+      <span><kbd>LMB</kbd>Mine</span>
+      <span><kbd>RMB</kbd>Build</span>
+      <span><kbd>1-6</kbd>Blocks</span>
+      <span><kbd>C</kbd>Overview</span>
+      <span><kbd>R</kbd>Restart</span>
+    </div>
+    <button id="playButton" class="primary">Play</button>
+    <div class="small-note">Light 8 beacons for a steady hand &middot; fresh island every run</div>
+  </div>
+</div>
+
+<div id="capsizedScreen" class="screen hidden">
+  <div class="panel">
+    <div class="word">CAPSIZED</div>
+    <div id="capsizedReason">The island went over</div>
+    <div class="finalScore" id="finalScore">0</div>
+    <div class="finalLine">Final score</div>
+    <div class="finalRow">
+      <div>
+        <div class="finalScore" id="finalBeacons" style="font-size:26px">0</div>
+        <div class="finalLine">Beacons lit</div>
+      </div>
+      <div>
+        <div class="finalScore" id="finalCalm" style="font-size:26px">0%</div>
+        <div class="finalLine">Calm time</div>
+      </div>
+    </div>
+    <button id="restartButton" class="primary">Restart</button>
+    <div class="small-note">Or press R &middot; a new island every time</div>
+  </div>
+</div>
+
+<div id="loading">Loading the isle</div>
+
+<script src="./vendor/three.min.js"></script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

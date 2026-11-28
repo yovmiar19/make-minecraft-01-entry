@@ -1,78 +1,202 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one starts a fresh world from the seed
-// and plays the real rules forward: the digger walks, digs a shaft down toward the nearest gems and
-// builds a few blocks (the sand falls, as the twist says), so the same seed always gives the same frame.
-import { GEM, LAVA, STEP } from './config.js';
-import { MODE_PLAY, MODE_TITLE } from './game.js';
+// Staged scenes for the four screenshots: a view from partway up a lit beacon tower with the
+// horizon rolled, the underside of the isle beside the pivot crystal, the title screen and the
+// capsized end screen. Each scene is driven through the real game systems (voxels, beacons,
+// balance, tilt group), not by drawing a picture.
 
-/** Hold the controls for `seconds` of play. */
-function play(game, seconds, controls) {
-  for (let t = 0; t < seconds; t += STEP) game.step(STEP, { move: 0, jump: false, slot: -1, dig: false, place: false, mouse: { x: 0, y: 0 }, ...controls });
+import { BEACON, TILT } from './config.js';
+import { mulberry32 } from './random.js';
+
+export function shotName() {
+  const params = new URLSearchParams(window.location.search);
+  const shot = params.get('shot');
+  if (!shot) return null;
+  return ['cover', 'under', 'title', 'capsized'].includes(shot) ? shot : null;
 }
 
-/** Dig straight down under the digger (both columns its body stands on) `depth` tiles, a tile at a time, falling as it goes. */
-function digDown(game, depth) {
-  for (let i = 0; i < depth; i += 1) {
-    const b = game.player.body;
-    const y = Math.floor(b.y + 1.75);
-    game.digAt(Math.floor(b.x), y);
-    game.digAt(Math.floor(b.x + 0.74), y);
-    play(game, 0.3, {});
-  }
+function poseIsland(game, degrees, dirX, dirZ) {
+  const balance = game.balance;
+  balance.frozen = true;
+  balance.angle = degrees;
+  balance.targetAngle = degrees;
+  balance.visibleAngle = degrees;
+  balance.dirX = dirX;
+  balance.dirZ = dirZ;
+  game.view.setTilt(degrees, dirX, dirZ);
 }
 
-/** Dig the cells beside the digger, `steps` columns toward `side` (-1 or 1), walking into the gap. */
-function tunnel(game, side, steps) {
-  for (let i = 0; i < steps; i += 1) {
-    const b = game.player.body;
-    const x = Math.floor(b.x + 0.35) + side;
-    const y = Math.floor(b.y + 1.2);
-    game.digAt(x, y);
-    game.digAt(x, y - 1);
-    play(game, 0.1, { move: side });
+function placeTower(game, x, baseY, z, height, keySequence) {
+  const seq = keySequence ?? ['turf', 'turf', 'clay', 'turf', 'puffstone', 'turf', 'puffstone', 'turf', 'puffstone', 'turf'];
+  for (let i = 1; i <= height; i++) {
+    const key = seq[(i - 1) % seq.length];
+    const block = { turf: 1, clay: 2, basalt: 3, leadstone: 4, puffstone: 5 }[key] ?? 1;
+    game.world.set(x, baseY + i, z, block);
   }
+  game.world.changed = true;
 }
 
-/**
- * Set `game` to the named scene (start, play or end; any other name is start), returning the best time
- * the screen shows.
- */
-export function stageShot(name, game) {
-  game.reset();
-  if (name !== 'play' && name !== 'end') {
-    game.run.mode = MODE_TITLE;
-    return 0;
-  }
-  game.run.mode = MODE_PLAY;
-  play(game, 0.5, {});
-  // Walk to the column above the shallowest gem and dig down to its row, then tunnel to it.
-  const b = game.player.body;
-  const gems = game.world.state.gems.slice().sort((p, q) => p[1] - q[1] || Math.abs(p[0] - b.x) - Math.abs(q[0] - b.x));
-  const [gx, gy] = gems[0];
-  const side = gx > b.x ? 1 : -1;
-  for (let i = 0; i < 400 && Math.floor(game.player.body.x + 0.35) !== gx - side * 3; i += 1) play(game, 0.05, { move: side, jump: true });
-  play(game, 0.6, {});
-  digDown(game, Math.max(0, gy - Math.floor(game.player.body.y + 1.7) + 1));
-  tunnel(game, side, 4);
-  if (game.world.get(gx, gy) === GEM) game.digAt(gx, gy);
-  // Build a short stair back up: dirt, then sand on it, which holds; sand placed over the gap would drop.
-  game.run.slot = 0;
-  const px = Math.floor(game.player.body.x + 0.35) - side;
-  const py = Math.floor(game.player.body.y);
-  game.placeAt(px, py);
-  game.run.slot = 1;
-  game.placeAt(px, py - 1);
-  play(game, 1.2, {});
-  game.run.time += 71;
-  game.run.message = `Gem ${game.run.gems} of 6`;
-  if (name === 'end') {
-    // Head for the nearest lava pool and dig down into it, as a greedy digger does: the run ends in the lava.
-    let lavaX = -1;
-    for (let x = 0; x < game.world.width; x += 1) if (game.world.get(x, game.world.height - 3) === LAVA && (lavaX < 0 || Math.abs(x - game.player.body.x) < Math.abs(lavaX - game.player.body.x))) lavaX = x;
-    const way = lavaX > game.player.body.x ? 1 : -1;
-    for (let i = 0; i < 60 && (lavaX + 0.5 - (game.player.body.x + 0.375)) * way > 0.5; i += 1) tunnel(game, way, 1);
-    for (let i = 0; i < 60 && game.run.mode === MODE_PLAY; i += 1) digDown(game, 1);
-    game.run.time += 40;
-  }
-  return 0;
+function preparePlay(game) {
+  game.state = 'play';
+  game.hud.setScreen('play');
+  game.input.setEnabled(false);
+  game.overview = false;
+  game.view.setCameraMode('first');
+  game.paused = false;
 }
 
+function coverShot(game) {
+  preparePlay(game);
+  const beacons = game.beacons;
+
+  // Three sockets on the isle; two already lit so gold beams stand out of the shelf.
+  beacons.createSocket(1);
+  beacons.createSocket(2);
+  beacons.sockets[0].lit = true;
+  beacons.sockets[1].lit = true;
+  beacons.index = 2;
+  beacons.score = 1840;
+
+  const rng = mulberry32(game.seed + 51);
+  const first = beacons.sockets[0];
+  const second = beacons.sockets[1];
+  placeTower(game, first.x, first.y, first.z, 7, ['turf', 'clay', 'puffstone', 'turf', 'puffstone', 'turf', 'puffstone']);
+  first.towerHeight = 7;
+  first.glow = 0.4;
+  placeTower(game, second.x, second.y, second.z, 5, ['turf', 'clay', 'puffstone', 'turf', 'turf']);
+  second.towerHeight = 5;
+  second.glow = 0.4;
+
+  // The next socket waits on the rim, its ring visible against the drop.
+  const rimSpot = game.world.findBeaconSpot(15.6, 0.72, rng);
+  const socket = beacons.current;
+  if (rimSpot) {
+    socket.x = rimSpot.x;
+    socket.z = rimSpot.z;
+    socket.y = rimSpot.y;
+    socket.angle = Math.atan2(socket.z + 0.5, socket.x + 0.5);
+    socket.distance = Math.hypot(socket.x + 0.5, socket.z + 0.5);
+  }
+  // A half-built puffstone tower already leaning with the island.
+  placeTower(game, socket.x, socket.y, socket.z, 4, ['puffstone', 'turf', 'puffstone', 'turf']);
+  socket.towerHeight = 4;
+
+  game.view.rebuildIsland();
+  game.view.syncBeacons(beacons);
+
+  // The walker stands on the high side, small against the mass, so the scale of the isle reads.
+  const spawn = game.world.findSpawnSpot();
+  game.player.position = { x: spawn.x + 0.5, y: spawn.y + 0.05, z: spawn.z + 0.5 };
+  game.player.velocity = { x: 0, y: 0, z: 0 };
+
+  // Lean the shelf away from the camera, so the whole horizon visibly rolls and the crystal
+  // fulcrum swings out underneath.
+  poseIsland(game, 16, -0.82, 0.57);
+  game.overview = true;
+  game.input.overview = true;
+  game.view.setCameraMode('overview');
+  game.view.orbitCamera.position.set(30, 13, 27);
+  game.view.orbitCamera.lookAt(0, -4.5, 0);
+  game.paused = true;
+  game.view.updateAvatar(game.player);
+  game.hud.updateState({
+    score: beacons.score,
+    litCount: 2,
+    beaconIndex: 2,
+    towerHeight: 4,
+    targetHeight: socket.targetHeight,
+    tilt: 16,
+    dirX: -0.82,
+    dirZ: 0.57,
+    windPhase: 'idle',
+    windSeconds: 0,
+    player: game.player,
+    beacons,
+    overview: true,
+    steadHand: false,
+    dt: 1,
+  });
+  window.__shotInfo = { name: 'cover', socket, seed: game.seed };
+}
+
+function underShot(game) {
+  preparePlay(game);
+  const beacons = game.beacons;
+  beacons.sockets[0].lit = true;
+  beacons.score = 960;
+  poseIsland(game, 11, -0.7, 0.7);
+  game.paused = true;
+  game.overview = true;
+  game.input.overview = true;
+  game.view.setCameraMode('overview');
+
+  const crystalY = game.world.crystalY ?? -16;
+  game.view.orbitCamera.position.set(22.5, crystalY - 9, 20.5);
+  game.view.orbitCamera.lookAt(0.5, crystalY + 1.5, 0.5);
+
+  // Point at a Leadstone pocket in the underside, as if the camera were about to mine it.
+  const origin = game.view.orbitCamera.position.clone();
+  const aim = new THREE.Vector3(0.5, crystalY + 2, 0.5).sub(origin).normalize();
+  const target = game.world.raycast(origin, aim, 70);
+  if (target && target.id === 4) game.view.setHighlight(target);
+
+  game.hud.updateState({
+    score: beacons.score,
+    litCount: 1,
+    beaconIndex: 1,
+    towerHeight: 0,
+    targetHeight: beacons.targetHeight,
+    tilt: 11,
+    dirX: -0.7,
+    dirZ: 0.7,
+    windPhase: 'idle',
+    windSeconds: 0,
+    player: game.player,
+    beacons,
+    overview: true,
+    steadHand: false,
+    dt: 1,
+  });
+  window.__shotInfo = { name: 'under', seed: game.seed };
+}
+
+function titleShot(game) {
+  game.state = 'title';
+  game.hud.setScreen('title');
+  game.input.setEnabled(false);
+  game.overview = true;
+  game.view.setCameraMode('overview');
+  game.titleTimeOffset = 2.4;
+  window.__shotInfo = { name: 'title', seed: game.seed };
+}
+
+function capsizedShot(game) {
+  game.state = 'capsized';
+  game.hud.showCapsized({
+    score: 6110,
+    beacons: 5,
+    calm: 0.58,
+    reason: 'The island turned turtle',
+  });
+  game.input.setEnabled(false);
+  game.overview = true;
+  game.view.setCameraMode('overview');
+  game.view.setTilt(158, 0.92, 0.4);
+  game.view.orbitCamera.position.set(38, 20, 34);
+  game.view.orbitCamera.lookAt(0, -2, 0);
+  game.paused = true;
+  window.__shotInfo = { name: 'capsized', seed: game.seed };
+}
+
+export function setupShot(game, name) {
+  const params = new URLSearchParams(window.location.search);
+  // Staged scenes keep the screen clean: the hint strip sits under the hotbar and reads as noise.
+  game.hud.el.hint.style.display = 'none';
+  const seedParam = Number(params.get('seed'));
+  if (Number.isFinite(seedParam) && seedParam > 0 && seedParam !== game.seed) {
+    game.newRun(seedParam);
+  }
+  if (name === 'cover') coverShot(game);
+  else if (name === 'under') underShot(game);
+  else if (name === 'title') titleShot(game);
+  else if (name === 'capsized') capsizedShot(game);
+  document.title = `Fulcrum Isle · ${name}`;
+}
